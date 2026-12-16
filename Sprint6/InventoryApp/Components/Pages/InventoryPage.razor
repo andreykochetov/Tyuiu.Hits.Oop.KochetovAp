@@ -1,0 +1,312 @@
+@page "/"
+@implements IDisposable
+@inject IInventoryService Inventory
+
+<PageTitle>Учёт инвентаря</PageTitle>
+
+@if (Inventory.LowStockProducts.Count > 0)
+{
+    <div class="alert">
+        <strong>Низкий уровень запасов:</strong>
+        @foreach (var p in Inventory.LowStockProducts)
+        {
+            <span class="badge">@p.Name — @p.Quantity шт. (мин. @p.MinQuantity)</span>
+        }
+    </div>
+}
+
+@if (alerts.Count > 0)
+{
+    <div class="toasts">
+        @foreach (var a in alerts)
+        {
+            <div class="toast">@a</div>
+        }
+    </div>
+}
+
+@if (message != "")
+{
+    <div class="info">@message</div>
+}
+
+<section>
+    <h2>Склад</h2>
+    <p>Позиций: @Inventory.Products.Count, общая стоимость запасов: @Inventory.TotalValue.ToString("N2") ₽</p>
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Название</th>
+                <th>Категория</th>
+                <th>Тип</th>
+                <th>Детали</th>
+                <th>Цена</th>
+                <th>Остаток</th>
+                <th>Минимум</th>
+                <th>Статус</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var p in Inventory.Products)
+            {
+                <tr class="@(p.IsLowStock ? "low" : "")">
+                    <td>@p.Id</td>
+                    <td>@p.Name</td>
+                    <td>@p.Category</td>
+                    <td>@p.Kind</td>
+                    <td>@p.Details</td>
+                    <td>@p.Price.ToString("N2")</td>
+                    <td>@p.Quantity</td>
+                    <td>@p.MinQuantity</td>
+                    <td>@(p.IsLowStock ? "Мало" : "В норме")</td>
+                    <td>
+                        <button @onclick="() => QuickWriteOff(p.Id)">−1</button>
+                        <button class="danger" @onclick="() => Remove(p.Id)">Удалить</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</section>
+
+<div class="grid">
+    <section>
+        <h2>Новый товар</h2>
+        <label>Название <input @bind="newName" /></label>
+        <label>Категория <input @bind="newCategory" /></label>
+        <label>Цена <input type="number" @bind="newPrice" /></label>
+        <label>Количество <input type="number" @bind="newQuantity" /></label>
+        <label>Минимальный остаток <input type="number" @bind="newMin" /></label>
+        <label>
+            Тип
+            <select @bind="productType">
+                <option value="regular">Обычный</option>
+                <option value="perishable">Скоропортящийся</option>
+                <option value="electronic">Электроника</option>
+            </select>
+        </label>
+        @if (productType == "perishable")
+        {
+            <label>Годен до <input type="date" @bind="expiration" /></label>
+        }
+        @if (productType == "electronic")
+        {
+            <label>Гарантия (мес.) <input type="number" @bind="warranty" /></label>
+        }
+        <button @onclick="AddProduct">Добавить</button>
+    </section>
+
+    <section>
+        <h2>Приём поставки</h2>
+        <label>
+            Товар
+            <select @bind="supplyProductId">
+                <option value="0">— выберите —</option>
+                @foreach (var p in Inventory.Products)
+                {
+                    <option value="@p.Id">@p.Name</option>
+                }
+            </select>
+        </label>
+        <label>Количество <input type="number" @bind="supplyQuantity" /></label>
+        <label>Поставщик <input @bind="supplier" /></label>
+        <button @onclick="ReceiveSupply">Принять</button>
+    </section>
+
+    <section>
+        <h2>Списание</h2>
+        <label>
+            Товар
+            <select @bind="writeOffProductId">
+                <option value="0">— выберите —</option>
+                @foreach (var p in Inventory.Products)
+                {
+                    <option value="@p.Id">@p.Name</option>
+                }
+            </select>
+        </label>
+        <label>Количество <input type="number" @bind="writeOffQuantity" /></label>
+        <label>Причина <input @bind="reason" /></label>
+        <button @onclick="WriteOff">Списать</button>
+    </section>
+</div>
+
+<div class="grid two">
+    <section>
+        <h2>Последние операции</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Время</th>
+                    <th>Товар</th>
+                    <th>Операция</th>
+                    <th>Кол-во</th>
+                    <th>Комментарий</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var o in Inventory.Operations.OrderByDescending(o => o.Date).Take(10))
+                {
+                    <tr>
+                        <td>@o.Date.ToString("HH:mm:ss")</td>
+                        <td>@o.ProductName</td>
+                        <td>@(o.Type == OperationType.Receipt ? "Приход" : "Списание")</td>
+                        <td>@o.Quantity</td>
+                        <td>@o.Comment</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </section>
+
+    <section>
+        <h2>Поставки</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>№</th>
+                    <th>Дата</th>
+                    <th>Товар</th>
+                    <th>Кол-во</th>
+                    <th>Поставщик</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var s in Inventory.Supplies.OrderByDescending(s => s.Date).Take(10))
+                {
+                    <tr>
+                        <td>@s.Id</td>
+                        <td>@s.Date.ToString("dd.MM.yyyy HH:mm")</td>
+                        <td>@s.ProductName</td>
+                        <td>@s.Quantity</td>
+                        <td>@s.Supplier</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </section>
+</div>
+
+@code {
+    private readonly List<string> alerts = new();
+
+    private string message = "";
+
+    private string newName = "";
+    private string newCategory = "";
+    private decimal newPrice;
+    private int newQuantity;
+    private int newMin = 5;
+    private string productType = "regular";
+    private DateTime expiration = DateTime.Today.AddDays(30);
+    private int warranty = 12;
+
+    private int supplyProductId;
+    private int supplyQuantity;
+    private string supplier = "";
+
+    private int writeOffProductId;
+    private int writeOffQuantity;
+    private string reason = "";
+
+    protected override void OnInitialized()
+    {
+        Inventory.InventoryChanged += OnInventoryChanged;
+        Inventory.LowStockDetected += OnLowStockDetected;
+    }
+
+    private void OnInventoryChanged()
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void OnLowStockDetected(Product product)
+    {
+        InvokeAsync(() =>
+        {
+            alerts.Insert(0, $"{DateTime.Now:HH:mm:ss} — {product.Name}: осталось {product.Quantity} шт.");
+            if (alerts.Count > 4) alerts.RemoveAt(alerts.Count - 1);
+            StateHasChanged();
+        });
+    }
+
+    private void AddProduct()
+    {
+        if (string.IsNullOrWhiteSpace(newName))
+        {
+            message = "Введите название товара";
+            return;
+        }
+
+        Product product = productType switch
+        {
+            "perishable" => new PerishableProduct { ExpirationDate = expiration },
+            "electronic" => new ElectronicProduct { WarrantyMonths = warranty },
+            _ => new Product()
+        };
+
+        product.Name = newName;
+        product.Category = newCategory;
+        product.Price = newPrice;
+        product.Quantity = newQuantity;
+        product.MinQuantity = newMin;
+
+        Inventory.AddProduct(product);
+        message = $"Товар «{newName}» добавлен";
+
+        newName = "";
+        newCategory = "";
+        newPrice = 0;
+        newQuantity = 0;
+        newMin = 5;
+    }
+
+    private void ReceiveSupply()
+    {
+        var supply = Inventory.ReceiveSupply(supplyProductId, supplyQuantity, supplier);
+        message = supply == null
+            ? "Не удалось принять поставку: проверьте товар и количество"
+            : $"Принято: {supply.ProductName} — {supply.Quantity} шт.";
+
+        if (supply != null)
+        {
+            supplyQuantity = 0;
+            supplier = "";
+        }
+    }
+
+    private void WriteOff()
+    {
+        bool ok = Inventory.WriteOff(writeOffProductId, writeOffQuantity, reason);
+        message = ok
+            ? "Списание выполнено"
+            : "Не удалось списать: проверьте товар и количество";
+
+        if (ok)
+        {
+            writeOffQuantity = 0;
+            reason = "";
+        }
+    }
+
+    private void QuickWriteOff(int productId)
+    {
+        message = Inventory.WriteOff(productId, 1, "Быстрое списание")
+            ? "Списана 1 единица"
+            : "Нет товара на складе";
+    }
+
+    private void Remove(int productId)
+    {
+        Inventory.RemoveProduct(productId);
+        message = "Товар удалён";
+    }
+
+    public void Dispose()
+    {
+        Inventory.InventoryChanged -= OnInventoryChanged;
+        Inventory.LowStockDetected -= OnLowStockDetected;
+    }
+}
